@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Claudy Voice Bridge 🎙️</title>
+    <style>
+        body {
+            background-color: #0f0f0f;
+            color: white;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+            overflow: hidden;
+        }
+        h1 { 
+            font-weight: 200; 
+            letter-spacing: 4px; 
+            margin-bottom: 50px;
+            color: #BB86FC;
+            text-transform: uppercase;
+        }
+        #status { 
+            margin-top: 40px; 
+            color: #03DAC6; 
+            font-size: 0.9em;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+        .container {
+            position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .btn {
+            width: 180px;
+            height: 180px;
+            border-radius: 50%;
+            background: linear-gradient(145deg, #1e1e1e, #121212);
+            border: 2px solid #BB86FC;
+            color: white;
+            font-size: 50px;
+            cursor: pointer;
+            transition: border 0.3s, box-shadow 0.1s;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 2;
+            box-shadow: 0 0 20px rgba(187, 134, 252, 0.1);
+            user-select: none;
+        }
+        .btn:active { transform: scale(0.95); }
+        .btn.active {
+            border-color: #03DAC6;
+            box-shadow: 0 0 40px rgba(3, 218, 198, 0.3);
+        }
+        /* El "halo" que parpadeará */
+        .halo {
+            position: absolute;
+            width: 180px;
+            height: 180px;
+            border-radius: 50%;
+            background: rgba(187, 134, 252, 0.2);
+            z-index: 1;
+            transition: transform 0.05s ease-out;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+    <h1>Claudy Voice</h1>
+    
+    <div class="container">
+        <div id="halo" class="halo"></div>
+        <div id="micBtn" class="btn" onclick="toggleConnection()">
+            🎙️
+        </div>
+    </div>
+
+    <div id="status">Toca para conectar</div>
+
+    <script>
+        let pc = null;
+        let isConnected = false;
+        let audioContext = null;
+        let analyser = null;
+        let dataArray = null;
+        let animationId = null;
+
+        const btn = document.getElementById('micBtn');
+        const status = document.getElementById('status');
+        const halo = document.getElementById('halo');
+
+        async function toggleConnection() {
+            if (isConnected) {
+                closeConnection();
+            } else {
+                startConnection();
+            }
+        }
+
+        async function startConnection() {
+            status.innerText = "Solicitando micrófono...";
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                
+                // --- VISUALIZADOR DE VOZ ---
+                audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                const source = audioContext.createMediaStreamSource(stream);
+                analyser = audioContext.createAnalyser();
+                analyser.fftSize = 256;
+                source.connect(analyser);
+                
+                const bufferLength = analyser.frequencyBinCount;
+                dataArray = new Uint8Array(bufferLength);
+                
+                visualize();
+                // ---------------------------
+
+                status.innerText = "Estableciendo puente...";
+                pc = new RTCPeerConnection({
+                    iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
+                });
+
+                stream.getTracks().forEach(track => pc.addTrack(track, stream));
+
+                const offer = await pc.createOffer();
+                await pc.setLocalDescription(offer);
+
+                const response = await fetch('/offer', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        sdp: pc.localDescription.sdp,
+                        type: pc.localDescription.type
+                    })
+                });
+
+                const data = await response.json();
+                await pc.setRemoteDescription(new RTCSessionDescription(data));
+
+                isConnected = true;
+                btn.classList.add('active');
+                status.innerText = "Conectado 💖";
+            } catch (e) {
+                console.error(e);
+                status.innerText = "Error: " + e;
+                if (audioContext) audioContext.close();
+            }
+        }
+
+        function visualize() {
+            animationId = requestAnimationFrame(visualize);
+            analyser.getByteFrequencyData(dataArray);
+            
+            // Calculamos el volumen promedio
+            let sum = 0;
+            for(let i = 0; i < dataArray.length; i++) {
+                sum += dataArray[i];
+            }
+            let average = sum / dataArray.length;
+            
+            // Hacemos que el halo crezca con el volumen
+            // El valor normal es 1.0, subirá según hables
+            let scale = 1 + (average / 128); 
+            halo.style.transform = `scale(${scale})`;
+            
+            // Cambiamos la opacidad según el volumen
+            halo.style.opacity = 0.2 + (average / 255);
+
+            // Si el volumen es alto, el botón brilla más
+            if (average > 30) {
+                btn.style.boxShadow = `0 0 ${average/2}px rgba(187, 134, 252, 0.5)`;
+            } else {
+                btn.style.boxShadow = "";
+            }
+        }
+
+        function closeConnection() {
+            if (pc) {
+                pc.close();
+                pc = null;
+            }
+            if (animationId) {
+                cancelAnimationFrame(animationId);
+            }
+            if (audioContext) {
+                audioContext.close();
+            }
+            isConnected = false;
+            btn.classList.remove('active');
+            halo.style.transform = "scale(1)";
+            btn.style.boxShadow = "";
+            status.innerText = "Desconectado";
+        }
+    </script>
+</body>
+</html>

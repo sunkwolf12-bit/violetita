@@ -1,0 +1,7 @@
+fastapi
+uvicorn[standard]
+aiortc
+groq
+numpy
+scipy
+python-dotenv
